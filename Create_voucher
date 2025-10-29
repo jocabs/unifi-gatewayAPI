@@ -1,0 +1,99 @@
+######### command #########
+sudo apt-get install dos2unix
+sudo nano unifi_voucher.sh        ##### create a file script
+sudo chmod +x unifi_voucher.sh    ##### change permission
+sudo dos2unix unifi_voucher.sh
+sudo ./unifi_voucher.sh
+
+  
+
+
+
+############ script ###########
+#!/usr/bin/env python3
+import requests
+import sys
+import urllib3
+import time
+
+# ---------------- CONFIG ----------------
+CONTROLLER = "https://access.irri.org:8443"
+USERNAME   = "admin"        # local admin account
+PASSWORD   = "password"   # local admin password
+SITE       = "default"         # usually 'default'
+NUM_VOUCHERS = 3
+EXPIRE_MINUTES = 60
+QUOTA = 0
+NOTE = "API-generated"
+IGNORE_SSL = True
+# ----------------------------------------
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+session = requests.Session()
+session.verify = not IGNORE_SSL
+
+def login():
+    url = f"{CONTROLLER}/api/login"
+    data = {"username": USERNAME, "password": PASSWORD}
+    print(f"🔐 Logging in to {url} ...")
+    r = session.post(url, json=data)
+    if r.status_code != 200 or "error" in r.text.lower():
+        print("❌ Login failed:", r.status_code, r.text)
+        sys.exit(1)
+    print("✅ Logged in successfully.")
+    return r
+
+def create_vouchers():
+    url = f"{CONTROLLER}/api/s/{SITE}/cmd/hotspot"
+    payload = {
+        "cmd": "create-voucher",
+        "n": NUM_VOUCHERS,
+        "expire": EXPIRE_MINUTES,
+        "quota": QUOTA,
+        "note": NOTE
+    }
+    print(f"🎫 Creating {NUM_VOUCHERS} vouchers (expire {EXPIRE_MINUTES}m)...")
+    r = session.post(url, json=payload)
+    if r.status_code != 200:
+        print("❌ Voucher creation HTTP error:", r.status_code)
+        print(r.text)
+        sys.exit(1)
+    data = r.json()
+    if data.get("meta", {}).get("rc") != "ok":
+        print("❌ Voucher creation failed:", data)
+        sys.exit(1)
+    voucher_ids = [v.get("create_time") for v in data.get("data", []) if "create_time" in v]
+    if not voucher_ids:
+        print("⚠️ No voucher IDs in response, waiting before fetching list...")
+    return voucher_ids
+
+def fetch_latest_vouchers():
+    """Fetch all vouchers and return the most recent ones."""
+    url = f"{CONTROLLER}/api/s/{SITE}/stat/voucher"
+    r = session.get(url)
+    if r.status_code != 200:
+        print("❌ Failed to fetch voucher list:", r.text)
+        sys.exit(1)
+    data = r.json()
+    if data.get("meta", {}).get("rc") != "ok":
+        print("❌ Fetch vouchers failed:", data)
+        sys.exit(1)
+    vouchers = sorted(data.get("data", []), key=lambda v: v.get("create_time", 0), reverse=True)
+    return vouchers[:NUM_VOUCHERS]
+
+def logout():
+    session.post(f"{CONTROLLER}/logout", verify=False)
+
+def main():
+    login()
+    ids = create_vouchers()
+    # give controller a moment to generate codes
+    time.sleep(2)
+    vouchers = fetch_latest_vouchers()
+    print("\n✅ Created vouchers:")
+    for v in vouchers:
+        print(f"  - Code: {v.get('code')}  |  Duration: {v.get('duration')}m  |  Quota: {v.get('quota')}")
+    logout()
+
+if __name__ == "__main__":
+    main()
