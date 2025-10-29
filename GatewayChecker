@@ -1,0 +1,57 @@
+######## TRANSFER FILE FROM ubuntu to windows #############
+scp irriadmin@172.29.193.103:/home/irriadmin/unifi-report/gateway_report.csv C:\Users\Vbuendicho\Downloads
+
+####### COMMAND ######
+sudo apt-get install dos2unix
+sudo nano ap_list.txt                        ###### to create a file for list of AP ip address
+sudo nano check_unifi_gateways.sh            ###### to create a scirpt
+sudo chmod +x check_unfi_gateways.sh         ###### to change permission
+sudo dos2unix check_unifi_gateways.sh
+sudo ./check_unifi_gateways.sh ap_list.txt username password
+
+########## SCRIPT ###########
+#!/usr/bin/env bash
+
+AP_LIST="$1"
+USER="$2"
+PASSWORD="$3"
+
+if [[ -z "$AP_LIST" || -z "$USER" || -z "$PASSWORD" ]]; then
+    echo "Usage: $0 ap_list.txt username password"
+    exit 1
+fi
+
+if [[ ! -f "$AP_LIST" ]]; then
+    echo "❌ File $AP_LIST not found."
+    exit 1
+fi
+
+echo "🔍 Checking UniFi Access Points listed in $AP_LIST..."
+> gateway_report.txt
+
+while IFS= read -r AP; do
+    [[ -z "$AP" ]] && continue
+    echo "➡️  Checking AP: $AP"
+
+    GATEWAY=$(expect -c "
+        set timeout 5
+        spawn ssh -o StrictHostKeyChecking=no \
+                  -o HostKeyAlgorithms=+ssh-rsa \
+                  -o PubkeyAcceptedAlgorithms=+ssh-rsa \
+                  $USER@$AP \"ip route | grep default | awk '{print \\\$3}'\"
+        expect {
+            \"*assword:*\" { send \"$PASSWORD\r\"; exp_continue }
+            eof
+        }
+    " | tail -n1)
+
+    if [[ -n "$GATEWAY" ]]; then
+        echo "   ✅ Gateway: $GATEWAY"
+        echo "$AP -> $GATEWAY" >> gateway_report.csv
+    else
+        echo "   ❌ Failed to retrieve gateway"
+    fi
+
+done < "$AP_LIST"
+
+echo "📄 Report saved to gateway_report.csv"
